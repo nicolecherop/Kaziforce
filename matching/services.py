@@ -28,7 +28,7 @@ def generate_matches(user, job=None):
             else "No new open jobs are available to match."
         )
     standardize_pairs(pairs, corpus.catalogue)
-    as_of, config = timezone.localdate(), configuration()
+    as_of, config = timezone.localdate(), configuration(recruiter=job is not None)
     scored, unscored = [], []
     reference = reference_for(corpus)
     for pair in pairs:
@@ -97,7 +97,7 @@ def run_is_current(run, user, job=None):
         run.corpus_id == corpus.pk
         and run.input_checksum == checksum
         and run.as_of == timezone.localdate()
-        and run.configuration == configuration()
+        and run.configuration == configuration(recruiter=job is not None)
     )
 
 

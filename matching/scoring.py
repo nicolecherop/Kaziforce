@@ -1,5 +1,6 @@
 """Pure scoring functions; no database, identity, documents or status decisions."""
 
+import re
 from copy import deepcopy
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
@@ -24,8 +25,25 @@ class MatchingError(ValueError):
     """A run cannot be calculated safely from the available reference/input."""
 
 
-def configuration():
-    return deepcopy(CONFIGURATION)
+def configuration(recruiter=False):
+    config = deepcopy(CONFIGURATION)
+    if recruiter:
+        config.update(version="recruiter-title-v2", title_share=0.10)
+    return config
+
+
+def prior_title_match(profile, vacancy):
+    target = set(re.findall(r"[a-z]+", vacancy.lower()))
+    best = None
+    for entry in profile.get("experience", []):
+        title = (entry.get("job_title") or "").strip()
+        terms = set(re.findall(r"[a-z]+", title.lower()))
+        if not terms or not target:
+            continue
+        similarity = len(terms & target) / len(terms | target)
+        if best is None or similarity > best[0]:
+            best = similarity, title
+    return best
 
 
 def percentage(value):
@@ -106,7 +124,7 @@ def has_evidence(profile):
 
 def score_pair(profile, job, reference, as_of, config=None):
     config = config or configuration()
-    if config != CONFIGURATION:
+    if config != CONFIGURATION and config != configuration(recruiter=True):
         raise MatchingError(
             "This scoring configuration is not supported by this engine version."
         )
@@ -234,6 +252,19 @@ def score_pair(profile, job, reference, as_of, config=None):
     # Round once at the final score; component values are stored at full precision
     # below so replay and ranking do not depend on displayed rounded percentages.
     raw = sum(item["raw_value"] * item["weight"] for item in components) / denominator
+    if config.get("title_share"):
+        best = prior_title_match(profile, job["title"])
+        if best is not None:
+            similarity, title = best
+            share = config["title_share"]
+            weight = denominator * share / (1 - share)
+            raw = (1 - share) * raw + share * similarity
+            components.append({
+                "key": "prior_title", "label": f"Prior title wording: {title}",
+                "score": float(percentage(similarity)), "raw_value": similarity,
+                "weight": weight, "active": True,
+            })
+            denominator += weight
     for item in components:
         item["share"] = round(item["weight"] / denominator * 100, 4)
     return {
